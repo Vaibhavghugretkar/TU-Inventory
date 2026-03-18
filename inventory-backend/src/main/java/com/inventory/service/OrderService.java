@@ -62,10 +62,10 @@ public class OrderService {
             if (item.getProduct().getQuantity() < item.getQuantity()) {
                 throw new RuntimeException("Insufficient stock for " + item.getProduct().getName());
             }
-            BigDecimal price = BigDecimal.valueOf(item.getProduct().getPrice());
-            BigDecimal quantity = BigDecimal.valueOf(item.getQuantity());
-
-            totalAmount = totalAmount.add(price.multiply(quantity));        }
+            totalAmount = totalAmount.add(
+                   item.getProduct().getPrice()
+                            .multiply(BigDecimal.valueOf(item.getQuantity()))
+            );        }
 
         // Create Razorpay order
         RazorpayClient razorpay = new RazorpayClient(razorpayKeyId, razorpayKeySecret);
@@ -93,12 +93,11 @@ public class OrderService {
             orderItem.setOrder(order);
             orderItem.setProduct(cartItem.getProduct());
             orderItem.setQuantity(cartItem.getQuantity());
-            orderItem.setPrice(BigDecimal.valueOf((cartItem.getProduct().getPrice())));
-            orderItem.setTotalPrice(
-                    BigDecimal.valueOf(cartItem.getProduct().getPrice())
-                            .multiply(BigDecimal.valueOf(cartItem.getQuantity()))
-            );
-            orderItems.add(orderItem);
+            orderItem.setPrice(cartItem.getProduct().getPrice());
+            BigDecimal price = cartItem.getProduct().getPrice();
+            BigDecimal quantity = BigDecimal.valueOf(cartItem.getQuantity());
+
+            orderItem.setTotalPrice(price.multiply(quantity));            orderItems.add(orderItem);
         }
         order.setOrderItems(orderItems);
 
@@ -205,7 +204,7 @@ public class OrderService {
 
         } else if (currentUser.getRole() == Role.MANAGER) {
             // Sales for manager's category
-            List<Map<String, Object>> categoryStats = orderItemRepository.getSalesByCategoryForManager(currentUser.getCategoryAssigned());
+            List<Map<String, Object>> categoryStats = orderItemRepository.getTopSellingProductsByCategory(currentUser.getCategoryAssigned());
             analytics.put("categorySales", categoryStats);
 
             // Calculate total sold for manager's category

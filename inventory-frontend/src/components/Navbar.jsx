@@ -10,11 +10,22 @@ const Navbar = () => {
   const navigate = useNavigate();
   const [cartCount, setCartCount] = useState(0);
 
-  useEffect(() => {
-    if (user?.role === 'CUSTOMER') {
+useEffect(() => {
+  if (user?.role === 'CUSTOMER') {
+    fetchCartCount();
+    
+    // Listen for cart updates
+    const handleCartUpdate = () => {
       fetchCartCount();
-    }
-  }, [user]);
+    };
+    
+    window.addEventListener('cartUpdated', handleCartUpdate);
+    
+    return () => {
+      window.removeEventListener('cartUpdated', handleCartUpdate);
+    };
+  }
+}, [user, location]);
 
   const fetchCartCount = async () => {
     try {
@@ -47,11 +58,11 @@ const Navbar = () => {
           {/* Navigation Links */}
           <div className="flex items-center space-x-8">
             <Link 
-              to="/dashboard" 
-              className="text-gray-700 dark:text-dark-text hover:text-primary-500 dark:hover:text-primary-400 font-medium transition-colors"
-            >
-              Dashboard
-            </Link>
+  to="/dashboard" 
+  className="text-gray-700 dark:text-dark-text hover:text-primary-500 dark:hover:text-primary-400 font-medium transition-colors"
+>
+  {user?.role === 'CUSTOMER' ? 'Home' : 'Dashboard'}
+</Link>
             <Link 
               to="/products" 
               className="text-gray-700 dark:text-dark-text hover:text-primary-500 dark:hover:text-primary-400 font-medium transition-colors"

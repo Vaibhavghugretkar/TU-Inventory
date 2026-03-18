@@ -25,11 +25,11 @@ public class Product {
     @Column(nullable = false)
     private String name;
 
-    @Column(length = 1000)
+    @Column(columnDefinition = "TEXT")
     private String description;
 
     @Column(nullable = false)
-    private Double price;
+    private BigDecimal price;
 
     @Column(nullable = false)
     private Integer quantity;
@@ -40,6 +40,9 @@ public class Product {
 
     @Column(name = "image_url")
     private String imageUrl;
+
+    @Column(unique = true, nullable = false)
+    private String barcode;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)

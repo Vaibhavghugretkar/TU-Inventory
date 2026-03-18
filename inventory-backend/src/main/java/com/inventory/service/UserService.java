@@ -1,6 +1,7 @@
 package com.inventory.service;
 
 import com.inventory.entity.User;
+import com.inventory.enums.Category;
 import com.inventory.enums.Role;
 import com.inventory.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,10 @@ public class UserService {
     }
 
     public User approveManager(Long userId) {
+        return approveManagerWithCategory(userId, null);
+    }
+
+    public User approveManagerWithCategory(Long userId, Category category) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
@@ -34,6 +39,17 @@ public class UserService {
         }
 
         user.setIsApproved(true);
+        
+        // Set category if provided
+        if (category != null) {
+            user.setCategoryAssigned(category);
+        }
+        
+        // Ensure manager has a category assigned
+        if (user.getCategoryAssigned() == null) {
+            throw new RuntimeException("Manager must be assigned to a category before approval");
+        }
+        
         User approvedUser = userRepository.save(user);
 
         // Send approval email
@@ -83,5 +99,17 @@ public class UserService {
 
         // Delete the user
         userRepository.deleteById(userId);
+    }
+
+    public User assignCategoryToManager(Long userId, Category category) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+
+        if (user.getRole() != Role.MANAGER) {
+            throw new RuntimeException("Only managers can be assigned categories");
+        }
+
+        user.setCategoryAssigned(category);
+        return userRepository.save(user);
     }
 }

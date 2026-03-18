@@ -3,15 +3,26 @@ import Navbar from '../components/Navbar';
 import ProductCard from '../components/ProductCard';
 import { useAuth } from '../context/AuthContext';
 import { productService } from '../services/productService';
+import BarcodeScanner from '../components/BarcodeScanner';
+import RestockModal from '../components/RestockModal';
 
 const Products = () => {
   const { user } = useAuth();
   const [products, setProducts] = useState([]);
   const [filteredProducts, setFilteredProducts] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [priceRange, setPriceRange] = useState('ALL');
+  const [stockFilter, setStockFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('name');
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
+  const [showScanner, setShowScanner] = useState(false);
+const [showRestockModal, setShowRestockModal] = useState(false);
+const [scannedProduct, setScannedProduct] = useState(null);
+  const [cartUpdateTrigger, setCartUpdateTrigger] = useState(0);
   const [formData, setFormData] = useState({
     name: '',
     description: '',
@@ -32,8 +43,8 @@ const Products = () => {
   }, []);
 
   useEffect(() => {
-    filterProducts();
-  }, [selectedCategory, products]);
+    applyFilters();
+  }, [selectedCategory, searchQuery, priceRange, stockFilter, sortBy, products]);
 
   const fetchProducts = async () => {
     try {
@@ -47,12 +58,85 @@ const Products = () => {
     }
   };
 
-  const filterProducts = () => {
-    if (selectedCategory === 'ALL') {
-      setFilteredProducts(products);
-    } else {
-      setFilteredProducts(products.filter(p => p.category === selectedCategory));
+  const applyFilters = () => {
+    let filtered = [...products];
+
+    // Category filter
+    if (selectedCategory !== 'ALL') {
+      filtered = filtered.filter(p => p.category === selectedCategory);
     }
+
+    // Search filter
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      filtered = filtered.filter(p => 
+        p.name.toLowerCase().includes(query) ||
+        p.description?.toLowerCase().includes(query) ||
+        p.category.toLowerCase().includes(query)
+      );
+    }
+
+    // Price range filter
+    if (priceRange !== 'ALL') {
+      switch (priceRange) {
+        case 'UNDER_500':
+          filtered = filtered.filter(p => parseFloat(p.price) < 500);
+          break;
+        case '500_1000':
+          filtered = filtered.filter(p => parseFloat(p.price) >= 500 && parseFloat(p.price) <= 1000);
+          break;
+        case '1000_5000':
+          filtered = filtered.filter(p => parseFloat(p.price) > 1000 && parseFloat(p.price) <= 5000);
+          break;
+        case 'ABOVE_5000':
+          filtered = filtered.filter(p => parseFloat(p.price) > 5000);
+          break;
+      }
+    }
+
+    // Stock filter
+    if (stockFilter !== 'ALL') {
+      switch (stockFilter) {
+        case 'IN_STOCK':
+          filtered = filtered.filter(p => p.quantity >= 20);
+          break;
+        case 'LOW_STOCK':
+          filtered = filtered.filter(p => p.quantity > 0 && p.quantity < 20);
+          break;
+        case 'OUT_OF_STOCK':
+          filtered = filtered.filter(p => p.quantity === 0);
+          break;
+      }
+    }
+
+    // Sort
+    switch (sortBy) {
+      case 'name':
+        filtered.sort((a, b) => a.name.localeCompare(b.name));
+        break;
+      case 'price_low':
+        filtered.sort((a, b) => parseFloat(a.price) - parseFloat(b.price));
+        break;
+      case 'price_high':
+        filtered.sort((a, b) => parseFloat(b.price) - parseFloat(a.price));
+        break;
+      case 'newest':
+        filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        break;
+      case 'stock':
+        filtered.sort((a, b) => b.quantity - a.quantity);
+        break;
+    }
+
+    setFilteredProducts(filtered);
+  };
+
+  const clearFilters = () => {
+    setSelectedCategory('ALL');
+    setSearchQuery('');
+    setPriceRange('ALL');
+    setStockFilter('ALL');
+    setSortBy('name');
   };
 
   const handleOpenModal = (product = null) => {
@@ -154,6 +238,36 @@ const Products = () => {
     }
   };
 
+  const handleCartUpdate = () => {
+    setCartUpdateTrigger(prev => prev + 1);
+    window.dispatchEvent(new Event('cartUpdated'));
+  };
+
+  //BARCODE SCANNING FUNCTIONS
+    const handleScanSuccess = async (barcode) => {
+    try {
+      setShowScanner(false);
+      const product = await productService.getProductByBarcode(barcode);
+      setScannedProduct(product);
+      setShowRestockModal(true);
+    } catch (err) {
+      alert(err.response?.data?.error || 'Product not found with this barcode');
+    }
+  };
+
+  const handleRestock = async (barcode, quantity) => {
+    try {
+      const response = await productService.restockByBarcode(barcode, quantity);
+      alert(response.message || 'Product restocked successfully!');
+      fetchProducts();
+      setShowRestockModal(false);
+      setScannedProduct(null);
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to restock product');
+      throw err;
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-dark-bg">
@@ -165,68 +279,246 @@ const Products = () => {
     );
   }
 
-  return (
+ return (
     <div className="min-h-screen bg-gray-50 dark:bg-dark-bg">
       <Navbar />
       
       <div className="container mx-auto px-6 py-8">
-        <div className="flex justify-between items-center mb-8">
+        {/* Header */}
+        <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
           <div>
             <h1 className="text-3xl font-bold text-gray-800 dark:text-white">Products</h1>
-            <p className="text-gray-600 dark:text-dark-muted mt-2">Manage your inventory</p>
+            <p className="text-gray-600 dark:text-dark-muted mt-2">
+              {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'} found
+            </p>
           </div>
           {canModify && (
-            <button
-              onClick={() => handleOpenModal()}
-              className="gradient-primary text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:scale-105"
-            >
-              + Add Product
-            </button>
+            <div className="flex space-x-3">
+              <button
+                onClick={() => setShowScanner(true)}
+                className="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:scale-105 flex items-center space-x-2"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                </svg>
+                <span>Scan Barcode</span>
+              </button>
+              <button
+                onClick={() => handleOpenModal()}
+                className="gradient-primary text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:scale-105"
+              >
+                + Add Product
+              </button>
+            </div>
           )}
         </div>
 
-        {/* Category Filter - Only for Admin */}
-        {user?.role === 'ADMIN' && (
-          <div className="mb-8">
-            <div className="flex flex-wrap gap-3">
+        {/* Search Bar */}
+        <div className="mb-6">
+          <div className="relative">
+            <input
+              type="text"
+              placeholder="Search products by name, description, or category..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full px-6 py-4 pl-14 pr-32 border-2 border-gray-300 dark:border-dark-border bg-white dark:bg-dark-card rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-white text-lg"
+            />
+            <svg className="absolute left-5 top-1/2 transform -translate-y-1/2 w-6 h-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            {searchQuery && (
               <button
-                onClick={() => setSelectedCategory('ALL')}
-                className={`px-6 py-3 rounded-xl font-semibold transition-all transform hover:scale-105 ${
-                  selectedCategory === 'ALL'
-                    ? 'gradient-primary text-white shadow-lg'
-                    : 'bg-white dark:bg-dark-card text-gray-700 dark:text-dark-text border-2 border-gray-200 dark:border-dark-border hover:border-primary-500'
-                }`}
+                onClick={() => setSearchQuery('')}
+                className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
               >
-                All Products ({products.length})
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
               </button>
-              {categories.map(category => {
-                const count = products.filter(p => p.category === category).length;
-                return (
-                  <button
-                    key={category}
-                    onClick={() => setSelectedCategory(category)}
-                    className={`px-6 py-3 rounded-xl font-semibold transition-all transform hover:scale-105 ${
-                      selectedCategory === category
-                        ? 'gradient-primary text-white shadow-lg'
-                        : 'bg-white dark:bg-dark-card text-gray-700 dark:text-dark-text border-2 border-gray-200 dark:border-dark-border hover:border-primary-500'
-                    }`}
-                  >
-                    {category} ({count})
-                  </button>
-                );
-              })}
+            )}
+          </div>
+        </div>
+
+        {/* Filters Bar */}
+        <div className="bg-white dark:bg-dark-card rounded-xl shadow-lg p-6 mb-8 border border-gray-100 dark:border-dark-border">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+            <h3 className="text-lg font-bold text-gray-800 dark:text-white flex items-center">
+              <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+              </svg>
+              Filters
+            </h3>
+            <div className="flex items-center space-x-3">
+              <button
+                onClick={() => setShowFilters(!showFilters)}
+                className="text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 font-semibold flex items-center"
+              >
+                {showFilters ? 'Hide' : 'Show'} Filters
+                <svg className={`w-4 h-4 ml-1 transition-transform ${showFilters ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+              <button
+                onClick={clearFilters}
+                className="text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 font-semibold"
+              >
+                Clear All
+              </button>
             </div>
+          </div>
+
+          {showFilters && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-4 border-t border-gray-200 dark:border-dark-border">
+              {/* Category Filter */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-dark-text mb-2">
+                  Category
+                </label>
+                <select
+                  value={selectedCategory}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-white"
+                >
+                  <option value="ALL">All Categories</option>
+                  {categories.map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Price Range Filter */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-dark-text mb-2">
+                  Price Range
+                </label>
+                <select
+                  value={priceRange}
+                  onChange={(e) => setPriceRange(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-white"
+                >
+                  <option value="ALL">All Prices</option>
+                  <option value="UNDER_500">Under ₹500</option>
+                  <option value="500_1000">₹500 - ₹1,000</option>
+                  <option value="1000_5000">₹1,000 - ₹5,000</option>
+                  <option value="ABOVE_5000">Above ₹5,000</option>
+                </select>
+              </div>
+
+              {/* Stock Filter */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-dark-text mb-2">
+                  Availability
+                </label>
+                <select
+                  value={stockFilter}
+                  onChange={(e) => setStockFilter(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-white"
+                >
+                  <option value="ALL">All Stock</option>
+                  <option value="IN_STOCK">In Stock (20+)</option>
+                  <option value="LOW_STOCK">Low Stock (1-19)</option>
+                  <option value="OUT_OF_STOCK">Out of Stock</option>
+                </select>
+              </div>
+
+              {/* Sort By */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-dark-text mb-2">
+                  Sort By
+                </label>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-white"
+                >
+                  <option value="name">Name (A-Z)</option>
+                  <option value="price_low">Price (Low to High)</option>
+                  <option value="price_high">Price (High to Low)</option>
+                  <option value="newest">Newest First</option>
+                  <option value="stock">Stock (High to Low)</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {/* Active Filters Display */}
+          {(selectedCategory !== 'ALL' || priceRange !== 'ALL' || stockFilter !== 'ALL' || searchQuery) && (
+            <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-gray-200 dark:border-dark-border">
+              <span className="text-sm font-semibold text-gray-600 dark:text-dark-muted">Active Filters:</span>
+              {searchQuery && (
+                <span className="px-3 py-1 bg-primary-100 dark:bg-primary-900/30 text-primary-700 dark:text-primary-400 rounded-full text-sm font-semibold flex items-center">
+                  Search: "{searchQuery}"
+                  <button onClick={() => setSearchQuery('')} className="ml-2">×</button>
+                </span>
+              )}
+              {selectedCategory !== 'ALL' && (
+                <span className="px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded-full text-sm font-semibold flex items-center">
+                  {selectedCategory}
+                  <button onClick={() => setSelectedCategory('ALL')} className="ml-2">×</button>
+                </span>
+              )}
+              {priceRange !== 'ALL' && (
+                <span className="px-3 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 rounded-full text-sm font-semibold flex items-center">
+                  {priceRange.replace('_', ' ')}
+                  <button onClick={() => setPriceRange('ALL')} className="ml-2">×</button>
+                </span>
+              )}
+              {stockFilter !== 'ALL' && (
+                <span className="px-3 py-1 bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-400 rounded-full text-sm font-semibold flex items-center">
+                  {stockFilter.replace('_', ' ')}
+                  <button onClick={() => setStockFilter('ALL')} className="ml-2">×</button>
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Category Chips - Quick Filter (Admin Only) */}
+        {user?.role === 'ADMIN' && (
+          <div className="flex flex-wrap gap-3 mb-8">
+            <button
+              onClick={() => setSelectedCategory('ALL')}
+              className={`px-6 py-3 rounded-xl font-semibold transition-all transform hover:scale-105 ${
+                selectedCategory === 'ALL'
+                  ? 'gradient-primary text-white shadow-lg'
+                  : 'bg-white dark:bg-dark-card text-gray-700 dark:text-dark-text border-2 border-gray-200 dark:border-dark-border hover:border-primary-500'
+              }`}
+            >
+              All ({products.length})
+            </button>
+            {categories.map(category => {
+              const count = products.filter(p => p.category === category).length;
+              return (
+                <button
+                  key={category}
+                  onClick={() => setSelectedCategory(category)}
+                  className={`px-6 py-3 rounded-xl font-semibold transition-all transform hover:scale-105 ${
+                    selectedCategory === category
+                      ? 'gradient-primary text-white shadow-lg'
+                      : 'bg-white dark:bg-dark-card text-gray-700 dark:text-dark-text border-2 border-gray-200 dark:border-dark-border hover:border-primary-500'
+                  }`}
+                >
+                  {category} ({count})
+                </button>
+              );
+            })}
           </div>
         )}
 
+        {/* Products Grid */}
         {filteredProducts.length === 0 ? (
           <div className="text-center py-20 bg-white dark:bg-dark-card rounded-2xl shadow-lg">
             <svg className="w-24 h-24 mx-auto text-gray-300 dark:text-dark-border mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
-            <p className="text-xl text-gray-600 dark:text-dark-muted">
-              {selectedCategory === 'ALL' ? 'No products available' : `No products in ${selectedCategory} category`}
-            </p>
+            <p className="text-xl text-gray-600 dark:text-dark-muted mb-2">No products found</p>
+            <p className="text-gray-500 dark:text-dark-muted mb-6">Try adjusting your filters or search query</p>
+            <button
+              onClick={clearFilters}
+              className="gradient-primary text-white font-semibold py-3 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all"
+            >
+              Clear All Filters
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -237,13 +529,34 @@ const Products = () => {
                 onEdit={handleOpenModal}
                 onDelete={handleDelete}
                 canModify={canModify}
+                onCartUpdate={handleCartUpdate}
               />
             ))}
           </div>
         )}
       </div>
 
-      {/* Modal - Same as before */}
+            {/* Barcode Scanner Modal */}
+      {showScanner && (
+        <BarcodeScanner
+          onScanSuccess={handleScanSuccess}
+          onClose={() => setShowScanner(false)}
+        />
+      )}
+
+      {/* Restock Modal */}
+      {showRestockModal && scannedProduct && (
+        <RestockModal
+          product={scannedProduct}
+          onRestock={handleRestock}
+          onClose={() => {
+            setShowRestockModal(false);
+            setScannedProduct(null);
+          }}
+        />
+      )}
+
+      {/* Modal - Keep existing modal code */}
       {showModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm flex items-center justify-center z-50 p-4 overflow-y-auto">
           <div className="bg-white dark:bg-dark-card rounded-2xl p-8 max-w-md w-full shadow-2xl border border-gray-100 dark:border-dark-border my-8">
@@ -345,20 +658,20 @@ const Products = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-               <div>
-  <label className="block text-gray-700 dark:text-dark-text font-semibold mb-2">Price (₹)</label>
-  <input 
-    type="number" 
-    name="price" 
-    value={formData.price} 
-    onChange={handleChange} 
-    required 
-    step="0.01" 
-    min="0"
-    className="w-full px-4 py-2 border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-white" 
-    placeholder="0.00"
-  />
-</div>
+                <div>
+                  <label className="block text-gray-700 dark:text-dark-text font-semibold mb-2">Price (₹)</label>
+                  <input 
+                    type="number" 
+                    name="price" 
+                    value={formData.price} 
+                    onChange={handleChange} 
+                    required 
+                    step="0.01" 
+                    min="0"
+                    className="w-full px-4 py-2 border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 dark:text-white" 
+                    placeholder="0.00"
+                  />
+                </div>
                 <div>
                   <label className="block text-gray-700 dark:text-dark-text font-semibold mb-2">Quantity</label>
                   <input 

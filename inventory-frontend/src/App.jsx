@@ -5,7 +5,9 @@ import { ThemeProvider } from './context/ThemeContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
-import Dashboard from './pages/Dashboard';
+import CustomerDashboard from './pages/CustomerDashboard';
+import AdminDashboard from './pages/AdminDashboard';
+import ManagerDashboard from './pages/ManagerDashBoard';
 import Products from './pages/Products';
 import Analytics from './pages/Analytics';
 import UserManagement from './pages/UserManagement';
@@ -25,7 +27,7 @@ function App() {
               path="/dashboard" 
               element={
                 <ProtectedRoute>
-                  <Dashboard />
+                  <DashboardRouter />
                 </ProtectedRoute>
               } 
             />
@@ -82,5 +84,26 @@ function App() {
     </ThemeProvider>
   );
 }
+
+// Dashboard Router Component - Routes based on role
+const DashboardRouter = () => {
+  const userStr = localStorage.getItem('user');
+  const user = userStr ? JSON.parse(userStr) : null;
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  // Route to different dashboards based on role
+  if (user.role === 'CUSTOMER') {
+    return <CustomerDashboard />;
+  } else if (user.role === 'ADMIN') {
+    return <AdminDashboard />;
+  } else if (user.role === 'MANAGER') {
+    return <ManagerDashboard />;
+  }
+
+  return <Navigate to="/login" replace />;
+};
 
 export default App;

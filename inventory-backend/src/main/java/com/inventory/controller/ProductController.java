@@ -1,16 +1,14 @@
 package com.inventory.controller;
 
-import com.inventory.dto.ProductRequest;
 import com.inventory.entity.Product;
-import com.inventory.enums.Category;
 import com.inventory.service.ProductService;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -26,33 +24,13 @@ public class ProductController {
     private ObjectMapper objectMapper;
 
     @GetMapping
-    public ResponseEntity<?> getAllProducts() {
-        try {
-            List<Product> products = productService.getAllProducts();
-            return ResponseEntity.ok(products);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-        }
-    }
-
-    @GetMapping("/category/{category}")
-    public ResponseEntity<?> getProductsByCategory(@PathVariable Category category) {
-        try {
-            List<Product> products = productService.getProductsByCategory(category);
-            return ResponseEntity.ok(products);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-        }
+    public ResponseEntity<List<Product>> getAllProducts() {
+        return ResponseEntity.ok(productService.getAllProducts());
     }
 
     @GetMapping("/low-stock")
-    public ResponseEntity<?> getLowStockProducts() {
-        try {
-            List<Product> products = productService.getLowStockProducts();
-            return ResponseEntity.ok(products);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-        }
+    public ResponseEntity<List<Product>> getLowStockProducts() {
+        return ResponseEntity.ok(productService.getLowStockProducts());
     }
 
     @PostMapping
@@ -60,9 +38,9 @@ public class ProductController {
             @RequestParam("product") String productJson,
             @RequestParam(value = "image", required = false) MultipartFile image) {
         try {
-            ProductRequest request = objectMapper.readValue(productJson, ProductRequest.class);
-            Product product = productService.createProduct(request, image);
-            return ResponseEntity.ok(product);
+            Product product = objectMapper.readValue(productJson, Product.class);
+            Product createdProduct = productService.createProduct(product, image);
+            return ResponseEntity.ok(createdProduct);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -74,9 +52,9 @@ public class ProductController {
             @RequestParam("product") String productJson,
             @RequestParam(value = "image", required = false) MultipartFile image) {
         try {
-            ProductRequest request = objectMapper.readValue(productJson, ProductRequest.class);
-            Product product = productService.updateProduct(id, request, image);
-            return ResponseEntity.ok(product);
+            Product product = objectMapper.readValue(productJson, Product.class);
+            Product updatedProduct = productService.updateProduct(id, product, image);
+            return ResponseEntity.ok(updatedProduct);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -87,6 +65,36 @@ public class ProductController {
         try {
             productService.deleteProduct(id);
             return ResponseEntity.ok(Map.of("message", "Product deleted successfully"));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    // NEW: Get product by barcode
+    @GetMapping("/barcode/{barcode}")
+    public ResponseEntity<?> getProductByBarcode(@PathVariable String barcode) {
+        try {
+            Product product = productService.getProductByBarcode(barcode);
+            return ResponseEntity.ok(product);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    // NEW: Restock product by barcode
+    @PostMapping("/restock")
+    public ResponseEntity<?> restockByBarcode(@RequestBody Map<String, Object> request) {
+        try {
+            String barcode = (String) request.get("barcode");
+            Integer quantity = (Integer) request.get("quantity");
+
+            Product product = productService.restockByBarcode(barcode, quantity);
+
+            Map<String, Object> response = new HashMap<>();
+            response.put("message", "Product restocked successfully");
+            response.put("product", product);
+
+            return ResponseEntity.ok(response);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }

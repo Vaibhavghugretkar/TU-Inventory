@@ -1,6 +1,7 @@
 package com.inventory.controller;
 
 import com.inventory.entity.User;
+import com.inventory.enums.Category;
 import com.inventory.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -12,7 +13,10 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/users")
-@CrossOrigin(origins = "http://localhost:5173")
+@CrossOrigin(origins = {
+        "http://localhost:5173",
+        "http://192.168.1.26:5173"
+})
 public class UserController {
 
     @Autowired
@@ -42,9 +46,25 @@ public class UserController {
 
     @PutMapping("/approve/{userId}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> approveManager(@PathVariable Long userId) {
+    public ResponseEntity<?> approveManager(@PathVariable Long userId, @RequestParam(required = false) String category) {
         try {
-            User user = userService.approveManager(userId);
+            User user;
+            if (category != null && !category.isEmpty()) {
+                user = userService.approveManagerWithCategory(userId, Category.valueOf(category));
+            } else {
+                user = userService.approveManager(userId);
+            }
+            return ResponseEntity.ok(user);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PutMapping("/assign-category/{userId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> assignCategory(@PathVariable Long userId, @RequestParam String category) {
+        try {
+            User user = userService.assignCategoryToManager(userId, Category.valueOf(category));
             return ResponseEntity.ok(user);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));

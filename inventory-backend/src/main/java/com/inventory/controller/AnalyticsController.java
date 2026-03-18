@@ -19,6 +19,7 @@ public class AnalyticsController {
     @GetMapping("/dashboard")
     public ResponseEntity<Map<String, Object>> getDashboardAnalytics() {
         Map<String, Object> data = analyticsService.getDashboardAnalytics();
+
         return ResponseEntity.ok(data);
     }
 

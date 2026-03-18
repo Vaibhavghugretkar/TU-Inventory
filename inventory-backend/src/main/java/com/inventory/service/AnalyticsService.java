@@ -41,7 +41,12 @@ public class AnalyticsService {
         if (currentUser.getRole() == Role.ADMIN) {
             products = productRepository.findAll();
         } else if (currentUser.getRole() == Role.MANAGER) {
-            products = productRepository.findByCategory(currentUser.getCategoryAssigned());
+            // Check if manager has a category assigned
+            if (currentUser.getCategoryAssigned() == null) {
+                products = new ArrayList<>();
+            } else {
+                products = productRepository.findByCategory(currentUser.getCategoryAssigned());
+            }
         } else {
             products = productRepository.findAll();
         }
@@ -51,7 +56,8 @@ public class AnalyticsService {
 
         // Total inventory value
         BigDecimal totalValue = products.stream()
-                .map(p ->BigDecimal.valueOf(p.getPrice()).multiply(new BigDecimal(p.getQuantity())))
+                .map(p -> p.getPrice()
+                        .multiply(BigDecimal.valueOf(p.getQuantity())))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         analytics.put("totalInventoryValue", totalValue);
 
@@ -67,40 +73,6 @@ public class AnalyticsService {
                 .count();
         analytics.put("lowStockCount", lowStockCount);
 
-        // Category distribution
-        Map<String, Long> categoryDistribution = new HashMap<>();
-        if (currentUser.getRole() == Role.ADMIN) {
-            categoryDistribution = products.stream()
-                    .collect(Collectors.groupingBy(
-                            p -> p.getCategory().name(),
-                            Collectors.counting()
-                    ));
-        } else if (currentUser.getRole() == Role.MANAGER) {
-            categoryDistribution.put(currentUser.getCategoryAssigned().name(), (long) products.size());
-        }
-        analytics.put("categoryDistribution", categoryDistribution);
-
-        // Top 5 products by value
-        List<Map<String, Object>> topProducts = products.stream()
-                .sorted((p1, p2) -> {
-                    BigDecimal val1 = BigDecimal.valueOf(p1.getPrice()).multiply(new BigDecimal(p1.getQuantity()));
-
-                    BigDecimal val2 =  BigDecimal.valueOf(p2.getPrice()).multiply(new BigDecimal(p2.getQuantity()));
-                    return val2.compareTo(val1);
-                })
-                .limit(5)
-                .map(p -> {
-                    Map<String, Object> productData = new HashMap<>();
-                    productData.put("name", p.getName());
-                    productData.put("category", p.getCategory().name());
-                    productData.put("quantity", p.getQuantity());
-                    productData.put("price", p.getPrice());
-                    productData.put("value",  BigDecimal.valueOf(p.getPrice()).multiply(new BigDecimal(p.getQuantity())));
-                    return productData;
-                })
-                .collect(Collectors.toList());
-        analytics.put("topProducts", topProducts);
-
         // Stock status distribution
         Map<String, Long> stockStatus = new HashMap<>();
         long inStock = products.stream().filter(p -> p.getQuantity() >= 50).count();
@@ -112,82 +84,104 @@ public class AnalyticsService {
         stockStatus.put("Critical", outOfStock);
         analytics.put("stockStatus", stockStatus);
 
-        // Category-wise value (Admin only)
-        if (currentUser.getRole() == Role.ADMIN) {
-            Map<String, BigDecimal> categoryValue = products.stream()
-                    .collect(Collectors.groupingBy(
-                            p -> p.getCategory().name(),
-                            Collectors.mapping(
-                                    p ->  BigDecimal.valueOf(p.getPrice()).multiply(new BigDecimal(p.getQuantity())),
-                                    Collectors.reducing(BigDecimal.ZERO, BigDecimal::add)
-                            )
-                    ));
-            analytics.put("categoryValue", categoryValue);
-        }
-
-        // Price range distribution
-        Map<String, Long> priceRanges = new HashMap<>();
-
-        priceRanges.put("₹0-₹50",
-                products.stream()
-                        .filter(p -> p.getPrice() < 50)
-                        .count());
-
-        priceRanges.put("₹50-₹200",
-                products.stream()
-                        .filter(p -> p.getPrice() >= 50 && p.getPrice() < 200)
-                        .count());
-
-        priceRanges.put("₹200-₹500",
-                products.stream()
-                        .filter(p -> p.getPrice() >= 200 && p.getPrice() < 500)
-                        .count());
-
-        priceRanges.put("₹500+",
-                products.stream()
-                        .filter(p -> p.getPrice() >= 500)
-                        .count());
-
-        analytics.put("priceRanges", priceRanges);
-
         // Sales statistics
-        long totalOrders = orderRepository.countPaidOrders();
-        analytics.put("totalOrders", totalOrders);
-
-        Double totalRevenue = orderRepository.getTotalRevenue();
-        analytics.put("totalRevenue", totalRevenue != null ? totalRevenue : 0.0);
-
-// Top selling products
         if (currentUser.getRole() == Role.ADMIN) {
+            long totalOrders = orderRepository.countPaidOrders();
+            analytics.put("totalOrders", totalOrders);
+
+            Double totalRevenue = orderRepository.getTotalRevenue();
+            analytics.put("totalRevenue", totalRevenue != null ? totalRevenue : 0.0);
+
+            // Top 5 selling products (by quantity sold)
             List<Map<String, Object>> topSelling = orderItemRepository.getTopSellingProducts();
             analytics.put("topSellingProducts", topSelling.stream().limit(5).collect(Collectors.toList()));
 
+            // Sales by category
             List<Map<String, Object>> salesByCategory = orderItemRepository.getSalesByCategory();
             analytics.put("salesByCategory", salesByCategory);
+
+            // Monthly revenue for last 6 months
+            List<Map<String, Object>> monthlyRevenue = orderRepository.getMonthlyRevenue();
+            analytics.put("monthlyRevenue", monthlyRevenue);
+
         } else if (currentUser.getRole() == Role.MANAGER) {
-            List<Map<String, Object>> categorySales = orderItemRepository.getSalesByCategoryForManager(currentUser.getCategoryAssigned());
-            analytics.put("categorySales", categorySales);
+            // Get orders count for manager's category
+            long categoryOrders = orderItemRepository.countOrdersByCategory(currentUser.getCategoryAssigned());
+            analytics.put("totalOrders", categoryOrders);
+
+            // Get revenue for manager's category
+            Double categoryRevenue = orderItemRepository.getRevenueByCategory(currentUser.getCategoryAssigned());
+            analytics.put("totalRevenue", categoryRevenue != null ? categoryRevenue : 0.0);
+
+            // Top selling products in manager's category
+            List<Map<String, Object>> topSelling = orderItemRepository
+                    .getTopSellingProductsByCategory(currentUser.getCategoryAssigned());
+            analytics.put("topSellingProducts", topSelling.stream().limit(5).collect(Collectors.toList()));
+
+            // Monthly revenue for manager's category
+            List<Map<String, Object>> monthlyRevenue = orderRepository.getMonthlyRevenueByCategory(
+                    currentUser.getCategoryAssigned().name()
+            );
+            analytics.put("monthlyRevenue", monthlyRevenue);
         }
 
         return analytics;
     }
 
     public Map<String, Long> getCategoryCount() {
-        List<Product> products = productRepository.findAll();
+        User currentUser = getCurrentUser();
+        List<Product> products;
+
+        // Get products based on role
+        if (currentUser.getRole() == Role.ADMIN) {
+            products = productRepository.findAll();
+        } else if (currentUser.getRole() == Role.MANAGER) {
+            if (currentUser.getCategoryAssigned() == null) {
+                products = new ArrayList<>();
+            } else {
+                products = productRepository.findByCategory(currentUser.getCategoryAssigned());
+            }
+        } else {
+            products = productRepository.findAll();
+        }
 
         Map<String, Long> categoryCount = new HashMap<>();
-        for (Category category : Category.values()) {
-            long count = products.stream()
-                    .filter(p -> p.getCategory() == category)
-                    .count();
-            categoryCount.put(category.name(), count);
+
+        // For managers, only show their assigned category
+        if (currentUser.getRole() == Role.MANAGER) {
+            if (currentUser.getCategoryAssigned() != null) {
+                long count = products.size();
+                categoryCount.put(currentUser.getCategoryAssigned().name(), (long) count);
+            }
+        } else {
+            // For admins, show all categories
+            for (Category category : Category.values()) {
+                long count = products.stream()
+                        .filter(p -> p.getCategory() == category)
+                        .count();
+                categoryCount.put(category.name(), count);
+            }
         }
 
         return categoryCount;
     }
 
     public List<Map<String, Object>> getProductQuantity() {
-        List<Product> products = productRepository.findAll();
+        User currentUser = getCurrentUser();
+        List<Product> products;
+
+        // Get products based on role
+        if (currentUser.getRole() == Role.ADMIN) {
+            products = productRepository.findAll();
+        } else if (currentUser.getRole() == Role.MANAGER) {
+            if (currentUser.getCategoryAssigned() == null) {
+                products = new ArrayList<>();
+            } else {
+                products = productRepository.findByCategory(currentUser.getCategoryAssigned());
+            }
+        } else {
+            products = productRepository.findAll();
+        }
 
         return products.stream()
                 .map(product -> {
@@ -201,10 +195,13 @@ public class AnalyticsService {
     }
 
     private User getCurrentUser() {
-        String email = SecurityContextHolder.getContext().getAuthentication().getName();
-        return userRepository.findByEmail(email)
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+
+        if (auth == null || auth.getName().equals("anonymousUser")) {
+            throw new RuntimeException("User not authenticated");
+        }
+
+        return userRepository.findByEmail(auth.getName())
                 .orElseThrow(() -> new RuntimeException("User not found"));
     }
-
-
 }

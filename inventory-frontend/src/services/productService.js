@@ -66,6 +66,21 @@ export const productService = {
     return response.data;
   },
 
+  // NEW: Get product by barcode
+  async getProductByBarcode(barcode) {
+    const response = await api.get(`/products/barcode/${barcode}`);
+    return response.data;
+  },
+
+  // NEW: Restock product by barcode
+  async restockByBarcode(barcode, quantity) {
+    const response = await api.post('/products/restock', {
+      barcode,
+      quantity
+    });
+    return response.data;
+  },
+
   getImageUrl(filename) {
     if (!filename) return null;
     return `http://localhost:8080/api/files/products/${filename}`;

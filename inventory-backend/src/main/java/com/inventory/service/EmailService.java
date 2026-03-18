@@ -126,7 +126,7 @@ public void sendOrderConfirmation(String customerEmail, String customerName, Str
                 "Hello " + customerName + ",\n\n" +
                         "Thank you for your order!\n\n" +
                         "Order Number: " + orderNumber + "\n" +
-                        "Total Amount: $" + totalAmount + "\n" +
+                        "Total Amount: ₹" + totalAmount + "\n" +
                         "Payment Status: PAID\n\n" +
                         "Your order is being processed and will be shipped soon.\n\n" +
                         "Best regards,\n" +

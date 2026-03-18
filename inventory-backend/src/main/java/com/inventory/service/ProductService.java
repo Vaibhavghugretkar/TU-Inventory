@@ -1,6 +1,5 @@
 package com.inventory.service;
 
-import com.inventory.dto.ProductRequest;
 import com.inventory.entity.Product;
 import com.inventory.entity.User;
 import com.inventory.enums.Category;
@@ -12,9 +11,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class ProductService {
@@ -31,123 +28,124 @@ public class ProductService {
     @Autowired
     private EmailService emailService;
 
+    @Autowired
+    private BarcodeService barcodeService;
+
     public List<Product> getAllProducts() {
         User currentUser = getCurrentUser();
 
         if (currentUser.getRole() == Role.ADMIN) {
             return productRepository.findAll();
-        }
-
-        if (currentUser.getRole() == Role.MANAGER) {
-            if (currentUser.getCategoryAssigned() == null) {
-                throw new RuntimeException("Manager has no category assigned");
-            }
+        } else if (currentUser.getRole() == Role.MANAGER) {
             return productRepository.findByCategory(currentUser.getCategoryAssigned());
+        } else {
+            return productRepository.findAll();
         }
-
-        return productRepository.findAll();
     }
 
-    public List<Product> getProductsByCategory(Category category) {
+    public Product createProduct(Product product, MultipartFile imageFile) {
         User currentUser = getCurrentUser();
 
         if (currentUser.getRole() == Role.MANAGER) {
-            if (!category.equals(currentUser.getCategoryAssigned())) {
-                throw new RuntimeException("Access denied: You can only view products from your assigned category");
-            }
+            product.setCategory(currentUser.getCategoryAssigned());
         }
-
-        return productRepository.findByCategory(category);
-    }
-
-    public Product createProduct(ProductRequest request, MultipartFile image) {
-        User currentUser = getCurrentUser();
-
-        if (currentUser.getRole() == Role.CUSTOMER) {
-            throw new RuntimeException("Customers cannot create products");
-        }
-
-        if (currentUser.getRole() == Role.MANAGER) {
-            if (!request.getCategory().equals(currentUser.getCategoryAssigned())) {
-                throw new RuntimeException("You can only create products in your assigned category");
-            }
-        }
-
-        Product product = new Product();
-        product.setName(request.getName());
-        product.setDescription(request.getDescription());
-        product.setPrice(request.getPrice());
-        product.setQuantity(request.getQuantity());
-        product.setCategory(request.getCategory());
 
         // Handle image upload
-        if (image != null && !image.isEmpty()) {
-            String filename = fileStorageService.storeFile(image);
-            product.setImageUrl(filename);
+        if (imageFile != null && !imageFile.isEmpty()) {
+            String imageUrl = fileStorageService.storeFile(imageFile);
+            product.setImageUrl(imageUrl);
         }
 
-        return productRepository.save(product);
-    }
-
-    public Product updateProduct(Long id, ProductRequest request, MultipartFile image) {
-        User currentUser = getCurrentUser();
-
-        if (currentUser.getRole() == Role.CUSTOMER) {
-            throw new RuntimeException("Customers cannot update products");
-        }
-
-        Product product = productRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Product not found"));
-
-        int oldQuantity = product.getQuantity();
-
-        if (currentUser.getRole() == Role.MANAGER) {
-            if (!product.getCategory().equals(currentUser.getCategoryAssigned())) {
-                throw new RuntimeException("You can only update products in your assigned category");
-            }
-            if (!request.getCategory().equals(currentUser.getCategoryAssigned())) {
-                throw new RuntimeException("You cannot change product to a different category");
-            }
-        }
-
-        product.setName(request.getName());
-        product.setDescription(request.getDescription());
-        product.setPrice(request.getPrice());
-        product.setQuantity(request.getQuantity());
-        product.setCategory(request.getCategory());
-
-        // Handle image upload
-        if (image != null && !image.isEmpty()) {
-            // Delete old image if exists
-            if (product.getImageUrl() != null) {
-                fileStorageService.deleteFile(product.getImageUrl());
-            }
-            String filename = fileStorageService.storeFile(image);
-            product.setImageUrl(filename);
-        }
+        // Generate barcode
+        String barcode = barcodeService.generateBarcode();
+        product.setBarcode(barcode);
 
         Product savedProduct = productRepository.save(product);
 
-        // Check for low stock and send email if quantity decreased
-        checkLowStockAndNotify(savedProduct, oldQuantity);
+        // Check if low stock and send alert
+        if (savedProduct.getQuantity() < 20) {
+            sendLowStockAlert(savedProduct);
+        }
 
         return savedProduct;
     }
 
-    public void deleteProduct(Long id) {
-        User currentUser = getCurrentUser();
-
-        if (currentUser.getRole() == Role.CUSTOMER) {
-            throw new RuntimeException("Customers cannot delete products");
-        }
-
+    public Product updateProduct(Long id, Product productDetails, MultipartFile imageFile) {
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Product not found"));
 
-        if (currentUser.getRole() == Role.MANAGER) {
-            if (!product.getCategory().equals(currentUser.getCategoryAssigned())) {
-                throw new RuntimeException("You can only delete products in your assigned category");
+        User currentUser = getCurrentUser();
+
+        if (currentUser.getRole() == Role.MANAGER &&
+                product.getCategory() != currentUser.getCategoryAssigned()) {
+            throw new RuntimeException("You can only update products in your assigned category");
+        }
+
+        product.setName(productDetails.getName());
+        product.setDescription(productDetails.getDescription());
+        product.setPrice(productDetails.getPrice());
+
+        int oldQuantity = product.getQuantity();
+        product.setQuantity(productDetails.getQuantity());
+
+        if (currentUser.getRole() == Role.ADMIN) {
+            product.setCategory(productDetails.getCategory());
+        }
+
+        // Handle image upload
+        if (imageFile != null && !imageFile.isEmpty()) {
+            // Delete old image if exists
+            if (product.getImageUrl() != null) {
+                fileStorageService.deleteFile(product.getImageUrl());
             }
+            String imageUrl = fileStorageService.storeFile(imageFile);
+            product.setImageUrl(imageUrl);
+        }
+
+        Product updatedProduct = productRepository.save(product);
+
+        // Check if low stock and send alert
+        if (updatedProduct.getQuantity() < 20 && oldQuantity >= 20) {
+            sendLowStockAlert(updatedProduct);
+        }
+
+        return updatedProduct;
+    }
+
+    // NEW METHOD: Restock product by barcode
+    public Product restockByBarcode(String barcode, Integer additionalQuantity) {
+        Product product = productRepository.findByBarcode(barcode)
+                .orElseThrow(() -> new RuntimeException("Product not found with barcode: " + barcode));
+
+        User currentUser = getCurrentUser();
+
+        // Check permissions
+        if (currentUser.getRole() == Role.MANAGER &&
+                product.getCategory() != currentUser.getCategoryAssigned()) {
+            throw new RuntimeException("You can only restock products in your assigned category");
+        }
+
+        // Add quantity
+        product.setQuantity(product.getQuantity() + additionalQuantity);
+
+        return productRepository.save(product);
+    }
+
+    // NEW METHOD: Get product by barcode
+    public Product getProductByBarcode(String barcode) {
+        return productRepository.findByBarcode(barcode)
+                .orElseThrow(() -> new RuntimeException("Product not found with barcode: " + barcode));
+    }
+
+    public void deleteProduct(Long id) {
+        Product product = productRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Product not found"));
+
+        User currentUser = getCurrentUser();
+
+        if (currentUser.getRole() == Role.MANAGER &&
+                product.getCategory() != currentUser.getCategoryAssigned()) {
+            throw new RuntimeException("You can only delete products in your assigned category");
         }
 
         // Delete image if exists
@@ -160,52 +158,42 @@ public class ProductService {
 
     public List<Product> getLowStockProducts() {
         User currentUser = getCurrentUser();
-        List<Product> allProducts;
 
-        // Filter based on role
         if (currentUser.getRole() == Role.ADMIN) {
-            // Admin sees all low stock products
-            allProducts = productRepository.findAll();
+            return productRepository.findByQuantityLessThan(20);
         } else if (currentUser.getRole() == Role.MANAGER) {
-            // Manager sees only their category's low stock products
-            if (currentUser.getCategoryAssigned() == null) {
-                throw new RuntimeException("Manager has no category assigned");
-            }
-            allProducts = productRepository.findByCategory(currentUser.getCategoryAssigned());
+            return productRepository.findByCategoryAndQuantityLessThan(
+                    currentUser.getCategoryAssigned(), 20);
         } else {
-            // Customer sees no low stock alerts
-            return new ArrayList<>();
+            return productRepository.findByQuantityLessThan(20);
         }
-
-        // Filter for low stock (< 20)
-        return allProducts.stream()
-                .filter(p -> p.getQuantity() < 20)
-                .collect(Collectors.toList());
     }
 
-    private void checkLowStockAndNotify(Product product, int oldQuantity) {
-        // Only send email if stock dropped below 20
-        if (product.getQuantity() < 20 && oldQuantity >= 20) {
-            // Find manager for THIS SPECIFIC category only
-            List<User> managers = userRepository.findByRoleAndCategoryAssigned(Role.MANAGER, product.getCategory());
+    private void sendLowStockAlert(Product product) {
 
-            // Send email to managers of this category only
-            for (User manager : managers) {
-                if (manager.getIsApproved()) {
-                    emailService.sendLowStockAlert(
-                            manager.getEmail(),
-                            product.getName(),
-                            product.getQuantity(),
-                            product.getCategory().name()
-                    );
-                }
-            }
+        List<User> admins = userRepository.findByRole(Role.ADMIN);
 
-            // Send email to all admins
-            List<User> admins = userRepository.findByRole(Role.ADMIN);
-            for (User admin : admins) {
+        for (User admin : admins) {
+
+            emailService.sendLowStockAlert(
+                    admin.getEmail(),
+                    product.getName(),
+                    product.getQuantity(),
+                    product.getCategory().name()
+            );
+        }
+
+
+        List<User> categoryManagers = userRepository.findByRoleAndCategoryAssigned(
+                Role.MANAGER, product.getCategory()
+        );
+
+        for (User manager : categoryManagers) {
+
+            if (Boolean.TRUE.equals(manager.getIsApproved())) {
+
                 emailService.sendLowStockAlert(
-                        admin.getEmail(),
+                        manager.getEmail(),
                         product.getName(),
                         product.getQuantity(),
                         product.getCategory().name()
